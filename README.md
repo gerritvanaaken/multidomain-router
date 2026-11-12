@@ -6,7 +6,7 @@ A Kirby plugin for routing and managing multiple domains within a single Kirby i
 
 The plugin automatically handles routing for multiple domains and replaces URLs in the rendered HTML output:
 
-1. **Routing**: Intercepts all requests and maps them to the correct content folder based on the domain
+1. **Routing**: Intercepts all routes and maps existing pages to the correct content folder based on the domain. Custom routes to virtual pages won’t be touched.
 2. **URL Replacement**: In the rendered output, all URLs are intelligently trimmed:
    - **links within current domain** (same folder): Converted to relative paths
    - **links to sibling domain** (different folder): Converted to the full absolute URLs
@@ -40,13 +40,13 @@ return [
     'praegnanz.multidomain-router.sites' => [
         [
             'domain' => 'https://example-domain-one.com',
-            'folder' => 'example-domain-one',
-            'error' => 'example-domain-one/error' //optional
+            'folder' => 'example-domain-one', // only alphanumeric and hyphens
+            'error' => 'example-domain-one/error' //optional, recommended
         ],
         [
             'domain' => 'https://example-domain-two.com',
-            'folder' => 'example-domain-two',
-            'error' => 'example-domain-two/error' //optional
+            'folder' => 'example-domain-two', // only alphanumeric and hyphens
+            'error' => 'example-domain-two/error' //optional, recommended
         ]
     ]
 ];
@@ -55,7 +55,7 @@ return [
 **Configuration Options:**
 
 - `domain` (required): Full URL including protocol, no trailing slash
-- `folder` (required): Content folder name, without any slashes
+- `folder` (required): Content folder name (no slashes, spaces or dots. Only hyphens are allowed)
 - `error` (optional): Path to custom error page (e.g. `'folder-name/error'`)
 
 ## Folder creation (3/4)
@@ -84,7 +84,7 @@ To create the required content folders for each domain, follow these steps:
 
 **Tips:**
 
-- If a domain has a custom error page, make sure to create the corresponding error page in the respective folder, e.g.:
+- If a domain has a custom error page (highly recommended!), make sure to create the corresponding error page in the respective folder, e.g.:
    ```
    site/content/example-domain-one/error/default.txt
    site/content/example-domain-two/error/default.txt

@@ -5,8 +5,10 @@ use Kirby\Cms\Language;
 use Kirby\Http\Response;
 
 /**
- * Domain configuration for multi-domain installation
+ * Domain configuration for multidomain installation
  * Reads configuration from Kirby config first, falls back to Site Settings (Panel)
+ *
+ * @return array All multidomain sites from confg
  */
 function getMultiDomains(): array
 {
@@ -23,23 +25,21 @@ function getMultiDomains(): array
             return [
                 'folder' => $site['folder'] ?? '',
                 'domain' => $site['domain'] ?? '',
-                'error' => isset($site['error'])
-                    ? site()->find($site['error'])
-                    : null,
+                'error' => $site['error'] ?? '',
             ];
         }, $configSites);
     }
 
-    // Method 2 (Legacy Fallback): Read from Site Settings (Panel)
+    // Method 2 (Deprecated): Read from Site Settings (Panel)
     $sites = site()->multidomains()->toStructure();
 
     if ($sites && $sites->isNotEmpty()) {
         // Convert Structure to array format
         return $sites->toArray(function ($site) {
             return [
-                'folder' => $site->folder()->value(),
-                'domain' => $site->domain()->value(),
-                'error' => $site->error()->toPage(),
+                'folder' => $site->folder()->value() ?? '',
+                'domain' => $site->domain()->value() ?? '',
+                'error' => $site->error()->value() ?? '',
             ];
         });
     }
@@ -87,7 +87,7 @@ function getRequestFolder($sites, $host)
 }
 
 /**
- * Returns all non-default language URL prefixes (without leading/trailing slash).
+ * Returns all language URL prefixes (without leading/trailing slash).
  * Uses Kirby's language path, not the language code, so custom prefixes work too.
  */
 function getMultidomainLanguagePrefixes(): array
@@ -99,10 +99,6 @@ function getMultidomainLanguagePrefixes(): array
 
     $prefixes = [];
     foreach ($kirby->languages() as $lang) {
-        if ($lang->isDefault()) {
-            continue;
-        }
-
         $path = trim($lang->path(), '/');
         if ($path !== '') {
             $prefixes[$path] = $lang;
@@ -132,10 +128,10 @@ function getMultidomainLangPattern(): string
 }
 
 /**
- * Finds a matching non-default language prefix at the beginning of a path.
+ * Finds a matching language prefix at the beginning of a path.
  * Returns array with [Language|null, matchedPrefix].
  */
-function matchMultidomainLanguagePrefix(string $path): array
+function detectLanguage(string $host, string $path): array
 {
     $trimmed = trim($path, '/');
     if ($trimmed === '') {
@@ -155,7 +151,7 @@ function matchMultidomainLanguagePrefix(string $path): array
  * Detects a language prefix at the beginning of a path and strips it.
  * Returns detected language code, language prefix for outgoing URLs and the stripped path.
  */
-function resolveMultidomainLanguageFromPath(string $path): array
+function resolveMultidomainLanguageFromPath(string $host, string $path): array
 {
     $kirby = kirby();
     $result = [
@@ -164,14 +160,31 @@ function resolveMultidomainLanguageFromPath(string $path): array
         'languagePrefix' => '',
     ];
 
+    // no multilang support, return default language
     if (!$kirby->multilang()) {
         return $result;
     }
 
+    // assume default language
     $default = $kirby->defaultLanguage();
-    $result['languageCode'] = $default?->code();
+    if ($default) {
+        // language code is always available
+        $result['languageCode'] = $default->code();
+        if (strpos($default->url(), $host) !== false) {
+            $protocol =
+                isset($_SERVER['HTTPS']) && !empty($_SERVER['HTTPS'])
+                    ? 'https://'
+                    : 'http://';
+            $result['languagePrefix'] = str_replace(
+                $protocol . $host,
+                '',
+                $default->url(),
+            );
+        }
+    }
 
-    [$language, $matchedPrefix] = matchMultidomainLanguagePrefix($path);
+    // check if current language is NOT default and rewrite output
+    [$language, $matchedPrefix] = detectLanguage($host, $path);
     if ($language instanceof Language) {
         $trimmed = trim($path, '/');
         if ($trimmed === $matchedPrefix) {
@@ -186,22 +199,6 @@ function resolveMultidomainLanguageFromPath(string $path): array
     }
 
     return $result;
-}
-
-/**
- * Force Kirby's current language/translation context.
- * This is needed in custom routes to ensure templates and fields
- * are rendered in the expected language.
- */
-function applyMultidomainLanguageContext(?string $languageCode): void
-{
-    $kirby = kirby();
-    if ($kirby->multilang() !== true || empty($languageCode) === true) {
-        return;
-    }
-
-    $kirby->setCurrentLanguage($languageCode);
-    $kirby->setCurrentTranslation($languageCode);
 }
 
 /**
@@ -302,7 +299,6 @@ function replaceMultidomainUrls(
     return $output;
 }
 
-
 /**
  * Replace .license file internally with .folder.license file
  * for read/write license activation and check
@@ -327,12 +323,15 @@ function replaceMultidomainUrls(
     $property->setValue($kirby, new Ingredients($roots));
 })();
 
-
 /**
  * filter all routes and do the magic. This is hacky.
  */
 
 Kirby::plugin('gerritvanaaken/multidomain-router', [
+    // fetch all routes early (even before routes from config)
+    // other plugins might fetch certain routes earlier than we do.
+    // This plugin, however, only cares about existing "physical" pages.
+    // virtual page routes are passed to subsequent plugins or config
     'routes' => [
         [
             'method' => 'GET|POST',
@@ -344,7 +343,10 @@ Kirby::plugin('gerritvanaaken/multidomain-router', [
                 $hostfolder = getRequestFolder($sites, $host);
 
                 $path = $path ?? '';
-                $languageContext = resolveMultidomainLanguageFromPath($path);
+                $languageContext = resolveMultidomainLanguageFromPath(
+                    $host,
+                    $path,
+                );
                 $path = $languageContext['path'];
                 $languageCode = $languageContext['languageCode'];
                 $languagePrefix = $languageContext['languagePrefix'];
@@ -352,7 +354,10 @@ Kirby::plugin('gerritvanaaken/multidomain-router', [
                 // Apply language context as early as possible so all subsequent
                 // lookups (site()->find(), field access, rendering) happen in the
                 // expected translation.
-                applyMultidomainLanguageContext($languageCode);
+                if ($kirby->multilang() && !empty($languageCode)) {
+                    $kirby->setCurrentLanguage($languageCode);
+                    $kirby->setCurrentTranslation($languageCode);
+                }
 
                 $pathStart = explode('/', $path)[0];
 
@@ -386,13 +391,7 @@ Kirby::plugin('gerritvanaaken/multidomain-router', [
                             1,
                         );
 
-                        header(
-                            'Location: ' .
-                                $site['domain'] .
-                                $languagePrefix .
-                                $path,
-                        );
-                        exit();
+                        return go($site['domain'] . $languagePrefix . $path);
                     }
                 }
 
@@ -404,16 +403,6 @@ Kirby::plugin('gerritvanaaken/multidomain-router', [
                         $hostfolder !== null &&
                         strpos($hostfolder, $site['folder']) !== false
                     ) {
-                        // Defensive: if for some reason the path still contains the folder, strip it
-                        if ($pathStart === $site['folder']) {
-                            $path = preg_replace(
-                                '/' . preg_quote($site['folder'], '/') . '/',
-                                '',
-                                $path,
-                                1,
-                            );
-                        }
-
                         $path = trim($path, '/');
                         $lookupPath =
                             $path === ''
@@ -422,49 +411,79 @@ Kirby::plugin('gerritvanaaken/multidomain-router', [
 
                         $page = site()->find($lookupPath);
 
+                        // non-existing page? Pass on to other routing!
                         if (!$page) {
-                            // Show 404 page
-                            header('Status: 404 Not Found');
-                            if (!empty($site['error'])) {
-                                $page = site()->find(
-                                    $site['folder'] .
-                                        '/' .
-                                        $site['error']->slug(),
-                                );
-                            } else {
-                                $page = site()->find(
-                                    $site['folder'] . '/error',
-                                );
-                            }
+                            $this->next();
                         }
 
-                        // Visit the page, passing the language so Kirby renders the
-                        // correct translation and generates language-aware URLs.
+                        // define the page in the correct language for rendering.
                         if ($kirby->multilang() && $languageCode) {
                             $renderpage = site()->visit($page, $languageCode);
                         } else {
                             $renderpage = site()->visit($page);
                         }
+                    }
+                }
 
-                        // Output buffering to manipulate HTML content
+                // Case 3: Default languaged path for main domain,
+                // only fallback, should only occur in faulty installations
+                if (
+                    !isset($renderpage) &&
+                    $kirby->multilang() &&
+                    $languageCode
+                ) {
+                    try {
+                        $renderpage = site()->visit($path ?: 'home', $languageCode);
+                    } catch (InvalidArgumentException) {
+                        $this->next();
+                    }
+                }
+
+                // Output buffering to manipulate HTML content
+                ob_start();
+                echo $renderpage->render();
+                $output = ob_get_clean();
+                $output = replaceMultidomainUrls(
+                    $output,
+                    $site['folder'],
+                    $sites,
+                );
+                return new Response($output);
+            },
+        ],
+    ],
+
+    // detect global 404 errors (no route has resulted in any content).
+    // We determine the correct domain and find a domain-specific error page.
+    // If we find one, deliver the filtered output
+    // Otherwise leave it to god with that error
+    'hooks' => [
+        'route:after' => function ($route, $path, $method, $result, $final) {
+            if (!$result && $final) {
+                $kirby = kirby();
+                $host = $_SERVER['HTTP_HOST'] ?? '';
+                $sites = getMultiDomains();
+                $hostfolder = getRequestFolder($sites, $host);
+
+                foreach ($sites as $site) {
+                    if (
+                        $site['folder'] === $hostfolder &&
+                        isset($site['error']) &&
+                        !empty($site['error']) &&
+                        ($errorPage = site()->find($site['error']))
+                    ) {
                         ob_start();
-                        echo $renderpage->render();
+                        echo $errorPage->render();
                         $output = ob_get_clean();
                         $output = replaceMultidomainUrls(
                             $output,
                             $site['folder'],
                             $sites,
                         );
-                        return new Response($output, 'text/html');
+                        return new Response($output);
                     }
                 }
-
-                // Default behavior for main domain
-                if ($kirby->multilang() && $languageCode) {
-                    return site()->visit($path ?: 'home', $languageCode);
-                }
-                return site()->visit($path ?: 'home');
-            },
-        ],
+            }
+        },
     ],
 ]);

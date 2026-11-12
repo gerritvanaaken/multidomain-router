@@ -1,7 +1,7 @@
 {
 	"name": "gerritvanaaken/multidomain-router",
 	"description": "A Kirby plugin for routing and managing multiple domains in a single Kirby installation.",
-	"version": "1.0.6",
+	"version": "1.1.0",
 	"license": "MIT",
 	"type": "kirby-plugin",
 	"keywords": [
