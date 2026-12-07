@@ -2,6 +2,7 @@
 use Kirby\Cms\App as Kirby;
 use Kirby\Cms\Ingredients;
 use Kirby\Cms\Language;
+use Kirby\Exception\InvalidArgumentException;
 use Kirby\Http\Response;
 
 /**
@@ -445,7 +446,7 @@ Kirby::plugin('gerritvanaaken/multidomain-router', [
                 $output = ob_get_clean();
                 $output = replaceMultidomainUrls(
                     $output,
-                    $site['folder'],
+                    $hostfolder ?? '',
                     $sites,
                 );
                 return new Response($output);
